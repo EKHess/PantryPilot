@@ -22,7 +22,7 @@ The live database is `instance/pantrypilot.db` (gitignored), set in `config.py`.
 
 - `app.py`: every route, defined as closures inside `create_app()`. Routes parse the request, call `services.grocery`, then flash and redirect.
 - `services/grocery.py`: all validation, business logic and SQL. Functions return plain dicts, return `None` when the row is missing (routes turn that into a 404), and raise `StoreValidationError`, `ItemValidationError`, `CategoryValidationError` or `SettingsValidationError` with user-facing messages. Each function commits its own changes.
-- `services/pdf.py`: a hand-written PDF generator with no dependencies. It lays out the output of `grocery.grocery_lists()` in three newspaper-style columns.
+- `services/pdf.py`: a hand-written PDF generator with no dependencies. `grocery_list_pdf()` flows `grocery.grocery_lists()` through three newspaper-style columns under a title block. `inventory_checklist_pdf()` is a separate, compact two-column renderer for `grocery.inventory_checklist()`. Both finish in `_assembled()`.
 - `database.py`: per-request connection on `flask.g`, schema, migrations and import validation.
 
 ### Schema changes
@@ -35,6 +35,7 @@ Settings (`username`, `item_minimum`, `pdf_font_size`) and the one-time seed fla
 
 - Status is computed, not stored: quantity 0 is Out, at or below the minimum is Low, otherwise In Stock. The minimum is the item's own `item_minimum`, or the global setting when that is NULL.
 - Grocery lists contain active Out items, plus Low items unless `include_low=0` is passed. Inactive items still appear in inventory tables but are excluded from lists and autocomplete suggestions.
+- The inventory checklist (`/inventory/checklist/download`) lists every item, including inactive ones, by category then name with stores combined. The store is shown in brackets only when a name occurs more than once. It has no title or page header, to save paper.
 - The `misc` category always exists and cannot be renamed or deleted. Deleting a category moves its items to `misc`; deleting a store sets its items' `store_id` to NULL, shown as "Unassigned".
 - Item names are unique per store, case-insensitively. Only `create_item` checks this; there is no database constraint and `update_item` does not check.
 

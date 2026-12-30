@@ -1,4 +1,5 @@
 import io
+import re
 import sqlite3
 
 import pytest
@@ -1082,3 +1083,96 @@ def test_json_change_to_missing_item_is_not_found(client, action):
         headers=JSON_HEADERS,
     )
     assert response.status_code == 404
+
+
+CHECKLIST_URL = "/inventory/checklist/download"
+CHECKLIST_LINE = b" 0.6 w "
+
+
+def test_inventory_page_links_to_checklist_download(client):
+    page = client.get("/inventory").data
+    assert b'href="/inventory/checklist/download">Download checklist PDF</a>' in page
+    assert b"Checklist settings" not in page
+
+
+def test_inventory_checklist_has_only_categories_items_and_page_numbers(client):
+    response = client.get(CHECKLIST_URL)
+    assert response.status_code == 200
+    assert response.mimetype == "application/pdf"
+    assert "pantrypilot-inventory-checklist.pdf" in response.headers["Content-Disposition"]
+    assert re.findall(rb"\((.*)\) Tj", response.data) == [
+        b"MISC",
+        b"Bananas", b"Qty: 1",
+        b"Brown rice", b"Qty: 1",
+        b"Dish soap", b"Qty: 0",
+        b"Eggs", b"Qty: 3",
+        b"Milk", b"Qty: 0",
+        b"Page 1 of 1",
+    ]
+    assert response.data.count(CHECKLIST_LINE) == 5
+
+
+def test_inventory_checklist_sorts_by_category_then_name_across_stores(client):
+    client.post("/categories", data={"name": "Cleaning", "color": "#123456"})
+    for name, store in (("sponges", "1"), ("Bleach", "3"), ("Mop", "2")):
+        client.post(
+            "/items",
+            data={"name": name, "store_id": store, "quantity": "1", "category_id": "2"},
+        )
+    pdf = client.get(CHECKLIST_URL).data
+    order = [b"(CLEANING)", b"(Bleach)", b"(Mop)", b"(sponges)", b"(MISC)", b"(Bananas)"]
+    positions = [pdf.index(text) for text in order]
+    assert positions == sorted(positions)
+    # A thin rule closes each category.
+    assert pdf.count(b" 0.5 w ") == 2
+
+
+def test_inventory_checklist_includes_inactive_items(client):
+    client.post(
+        "/items/1/edit",
+        data={"name": "Bananas", "store_id": "2", "quantity": "1", "is_active": "0"},
+    )
+    assert b"(Bananas) Tj" in client.get(CHECKLIST_URL).data
+
+
+def test_inventory_checklist_names_the_store_only_for_repeated_items(client):
+    client.post("/items", data={"name": "milk", "store_id": "4", "quantity": "2"})
+    pdf = client.get(CHECKLIST_URL).data
+    assert b"(Milk \\(Costco\\)) Tj" in pdf
+    assert b"(milk \\(Walmart\\)) Tj" in pdf
+    assert b"(Eggs) Tj" in pdf
+
+    client.post("/stores/1/delete")
+    assert b"(Milk \\(Unassigned\\)) Tj" in client.get(CHECKLIST_URL).data
+
+
+def test_inventory_checklist_is_compact_and_continues_categories(client):
+    for index in range(95):
+        client.post(
+            "/items",
+            data={"name": f"Count item {index:02d}", "store_id": "1", "quantity": "5"},
+        )
+    pdf = client.get(CHECKLIST_URL).data
+    assert pdf.count(CHECKLIST_LINE) == 100
+    first_page = pdf.split(b"(Page 1 of 2) Tj")[0]
+    assert first_page.count(CHECKLIST_LINE) >= 70
+    assert b"(Page 2 of 2) Tj" in pdf
+    assert pdf.count(b"(MISC) Tj") == 1
+    assert pdf.count(b"(MISC \\(continued\\)) Tj") == 2
+
+
+def test_inventory_checklist_uses_pdf_font_size_and_handles_no_items(client):
+    client.post("/settings", data={"pdf_font_size": "20"})
+    assert b"/F1 20 Tf" in client.get(CHECKLIST_URL).data
+    for item_id in range(1, 6):
+        client.post(f"/items/{item_id}/delete")
+    assert b"(No inventory items to count.) Tj" in client.get(CHECKLIST_URL).data
+
+
+@pytest.mark.parametrize("path", [CHECKLIST_URL, "/grocery-lists/download"])
+def test_pdfs_finish_when_an_item_is_taller_than_a_column(client, path):
+    client.post("/settings", data={"pdf_font_size": "32"})
+    client.post("/items", data={"name": "W" * 120, "store_id": "1", "quantity": "0"})
+    pdf = client.get(path).data
+    assert b"(WW" in pdf
+    assert pdf.count(b"/Type /Page ") < 10

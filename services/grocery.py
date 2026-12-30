@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from collections import Counter
 from datetime import datetime
 
 from flask import current_app
@@ -675,8 +676,8 @@ def grocery_lists(
     )
     primary_groups: dict[str, dict] = {}
     for item in restock_items:
-        primary_name = item[primary_key]
-        secondary_name = item[secondary_key]
+        primary_name = item[primary_key] or "misc"
+        secondary_name = item[secondary_key] or "misc"
         primary = primary_groups.setdefault(
             primary_name,
             {
@@ -712,3 +713,24 @@ def grocery_lists(
         primary["sort_first"] = sort_first
         lists.append(primary)
     return lists
+
+
+def inventory_checklist() -> list[dict]:
+    """Return every item, active or not, by category and then name for a stock count.
+
+    Stores are combined, so a name stocked from several shows which one it is.
+    """
+    items = inventory_items()
+    name_counts = Counter(item["name"].lower() for item in items)
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        name = item["name"]
+        if name_counts[name.lower()] > 1:
+            name = f"{name} ({item['store']})"
+        groups.setdefault(item["category"] or "misc", []).append(
+            {"name": name, "quantity": item["quantity"]}
+        )
+    return [
+        {"name": category, "items": sorted(group, key=lambda item: item["name"].lower())}
+        for category, group in sorted(groups.items(), key=lambda entry: entry[0].lower())
+    ]

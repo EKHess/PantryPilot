@@ -1,11 +1,13 @@
-"""Small, dependency-free PDF generator for printable grocery checklists."""
+"""Small, dependency-free PDF generator for grocery lists and inventory checklists."""
 
 from datetime import date
+import unicodedata
 
 PAGE_WIDTH = 612
 PAGE_HEIGHT = 792
 BLACK = "0 0 0"
 CONTENT_BOTTOM = 58
+COUNT_LINE_WIDTH = 50
 
 # Widths from Helvetica's built-in AFM data, expressed in thousandths of an em.
 # Using the real font metrics here is important: character counts substantially
@@ -13,6 +15,17 @@ CONTENT_BOTTOM = 58
 # the next column in larger print sizes.
 _NARROW = set(" !'.,:;ijlI|[]()")
 _WIDE = set("MW@%&#m")
+
+# Exact Helvetica widths for ASCII 32-126. Checklist rows place a quantity right
+# beside the name, so they cannot rely on the three-bucket estimate above.
+_HELVETICA_WIDTHS = (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+)
 
 
 def _pdf_text(value: str) -> str:
@@ -33,11 +46,24 @@ def _rect(commands, x, y, width, height, stroke_width=0.7):
     commands.append(f"{BLACK} RG {stroke_width} w {x} {y} {width} {height} re S")
 
 
-def _wrapped(value: str, width: float, size: int) -> list[str]:
+def _estimated_width(text: str, size: float) -> float:
+    units = sum(278 if char in _NARROW else 833 if char in _WIDE else 556 for char in text)
+    return units * size / 1000
+
+
+def _helvetica_width(text: str, size: float) -> float:
+    units = 0
+    for char in text:
+        # Accented letters are as wide as their base letter; allow a full em otherwise.
+        code = ord(unicodedata.normalize("NFD", char)[0])
+        units += _HELVETICA_WIDTHS[code - 32] if 32 <= code <= 126 else 1000
+    return units * size / 1000
+
+
+def _wrapped(value: str, width: float, size: int, measure=_estimated_width) -> list[str]:
     """Wrap text to a measured width, including unusually long single words."""
     def text_width(text):
-        units = sum(278 if char in _NARROW else 833 if char in _WIDE else 556 for char in text)
-        return units * size / 1000
+        return measure(text, size)
 
     words = value.split()
     lines, current = [], ""
@@ -221,9 +247,14 @@ def _render_newspaper(pages, lists, font_size, title, sort_first):
                 )
             else:
                 first_content = 22 + _item_height(token[1], column_width, font_size)
-            if y - heading_height - first_content < CONTENT_BOTTOM:
+            # Columns after page 1 are the tallest available. An item that does not
+            # fit even there is drawn anyway; moving on would add pages forever.
+            while y - heading_height - first_content < CONTENT_BOTTOM and (
+                y < top or page_number == 1
+            ):
                 advance_column()
                 continued = position > 0
+            force_item = y == top and page_number > 1
 
             x = column_x()
             y = _draw_primary_heading(
@@ -240,15 +271,16 @@ def _render_newspaper(pages, lists, font_size, title, sort_first):
                         _item_height(following[1], column_width, font_size)
                         if following and following[0] == "item" else 0
                     )
-                    if y - required < CONTENT_BOTTOM:
+                    if y - required < CONTENT_BOTTOM and not force_item:
                         break
                     _text(commands, f"{token[1].upper()}  ({token[2]})", x, y, 10, True)
                     y -= 24
                 else:
                     needed = _item_height(token[1], column_width, font_size)
-                    if y - needed < CONTENT_BOTTOM:
+                    if y - needed < CONTENT_BOTTOM and not force_item:
                         break
                     y = _draw_item(commands, token[1], x + 2, y, column_width - 2, font_size)
+                    force_item = False
                 position += 1
 
             if position < len(tokens):
@@ -281,7 +313,97 @@ def grocery_list_pdf(lists: list[dict], title: str = "Compiled Grocery List", fo
         [command.replace("{total_pages}", str(total_pages)) for command in commands]
         for commands in pages
     ]
+    return _assembled(pages)
 
+
+def _checklist_row(item, width, size):
+    """Measure a row: name lines, whether the count sits below them, quantity and its size."""
+    quantity = f"Qty: {item['quantity']}"
+    quantity_space = width - COUNT_LINE_WIDTH - 6
+    quantity_size = min(size, size * quantity_space / _helvetica_width(quantity, size))
+    name_width = quantity_space - _helvetica_width(quantity, quantity_size) - 8
+    fits_beside = _helvetica_width(item["name"], size) <= name_width
+    below = name_width < width / 2 and not fits_beside
+    lines = _wrapped(item["name"], width if below else name_width, size, _helvetica_width)
+    return lines, below, quantity, quantity_size
+
+
+def _checklist_line_height(size):
+    """Height of a one-line row, never too tight to write a count in."""
+    return max(16, size + 6)
+
+
+def _checklist_item_height(item, width, size):
+    lines, below, _, _ = _checklist_row(item, width, size)
+    return _checklist_line_height(size) + (len(lines) + below - 1) * (size + 2)
+
+
+def _draw_checklist_item(commands, item, x, y, width, size):
+    """Draw a name, its recorded quantity and a blank line, hanging from y."""
+    lines, below, quantity, quantity_size = _checklist_row(item, width, size)
+    baseline = round(y - _checklist_line_height(size) + size * 0.2 + 2, 2)
+    for index, line in enumerate(lines):
+        _text(commands, line, x, round(baseline - index * (size + 2), 2), size)
+    count_y = round(baseline - len(lines) * (size + 2), 2) if below else baseline
+    line_x = x + width - COUNT_LINE_WIDTH
+    quantity_x = line_x - 6 - _helvetica_width(quantity, quantity_size)
+    _text(commands, quantity, round(quantity_x, 2), count_y, round(quantity_size, 2))
+    _line(commands, line_x, round(count_y - 2, 2), x + width, round(count_y - 2, 2), 0.6)
+
+
+def inventory_checklist_pdf(groups: list[dict], font_size: int = 10) -> bytes:
+    """Build a compact two-column stock count sheet, grouped by category.
+
+    To save paper there is no title: only categories, items and page numbers.
+    """
+    margin, gap, bottom = 28, 20, 32
+    top = PAGE_HEIGHT - margin
+    width = (PAGE_WIDTH - 2 * margin - gap) // 2
+    pages: list[list[str]] = [[]]
+    column, y = 0, top
+
+    def heading_lines(name, continued):
+        # Measured slightly large because the heading is drawn in bold.
+        return _wrapped(name.upper() + (" (continued)" if continued else ""), width, 11, _helvetica_width)
+
+    for group in groups:
+        needs_heading, continued = True, False
+        for item in group["items"]:
+            height = _checklist_item_height(item, width, font_size)
+            heading = len(heading_lines(group["name"], continued)) * 12 + 3 if needs_heading else 0
+            # An item taller than a whole column is drawn anyway, so this always ends.
+            if y - heading - height < bottom and y < top:
+                continued = not needs_heading or continued
+                needs_heading = True
+                column, y = column + 1, top
+                if column == 2:
+                    pages.append([])
+                    column = 0
+                else:
+                    divider = margin + width + gap // 2
+                    _line(pages[-1], divider, top, divider, bottom, 0.35)
+            x = margin + column * (width + gap)
+            if needs_heading:
+                for line in heading_lines(group["name"], continued):
+                    _text(pages[-1], line, x, y - 11, 10, True)
+                    y -= 12
+                y -= 3
+                needs_heading = False
+            _draw_checklist_item(pages[-1], item, x, y, width, font_size)
+            y -= height
+        _line(pages[-1], x, y - 5, x + width, y - 5, 0.5)
+        y -= 9
+
+    if not groups:
+        _text(pages[-1], "No inventory items to count.", margin, top - 11, 11)
+    for number, commands in enumerate(pages, 1):
+        label = f"Page {number} of {len(pages)}"
+        _text(commands, label, round((PAGE_WIDTH - _helvetica_width(label, 8)) / 2, 2), 17, 8)
+    return _assembled(pages)
+
+
+def _assembled(pages: list[list[str]]) -> bytes:
+    """Wrap each page's drawing commands in a complete PDF file."""
     objects: list[bytes] = []
     page_ids = []
     for index, commands in enumerate(pages):

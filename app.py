@@ -24,7 +24,7 @@ from flask import (
 import database
 from config import Config
 from services import grocery
-from services.pdf import grocery_list_pdf
+from services.pdf import grocery_list_pdf, inventory_checklist_pdf
 
 
 def create_app(test_config=None) -> Flask:
@@ -247,12 +247,26 @@ def create_app(test_config=None) -> Flask:
             sort_first=sort_first,
         )
 
-    def pdf_download(lists, filename, title):
+    def pdf_response(content, filename):
         return send_file(
-            BytesIO(grocery_list_pdf(lists, title, grocery.pdf_font_size())),
+            BytesIO(content),
             mimetype="application/pdf",
             as_attachment=True,
             download_name=filename,
+        )
+
+    def pdf_download(lists, filename, title):
+        return pdf_response(
+            grocery_list_pdf(lists, title, grocery.pdf_font_size()), filename
+        )
+
+    @app.get("/inventory/checklist/download")
+    def download_inventory_checklist():
+        return pdf_response(
+            inventory_checklist_pdf(
+                grocery.inventory_checklist(), grocery.pdf_font_size()
+            ),
+            "pantrypilot-inventory-checklist.pdf",
         )
 
     @app.get("/grocery-lists/download")
