@@ -1005,3 +1005,54 @@ def test_inventory_suggestions_treat_sql_wildcards_literally(client):
     assert [item['name'] for item in percent] == ['100% Juice']
     assert [item['name'] for item in underscore] == ['Under_score']
     assert client.get('/api/inventory/suggestions?q=zz-no-match').get_json() == {'suggestions': []}
+
+
+JSON_HEADERS = {"Accept": "application/json"}
+
+
+def test_delete_json_response_supports_updates_without_navigation(client):
+    response = client.post("/items/1/delete", headers=JSON_HEADERS)
+
+    assert response.status_code == 200
+    assert response.json == {"ok": True, "message": "Bananas was deleted."}
+    page = client.get("/inventory")
+    assert b'data-name="Bananas"' not in page.data
+    assert b"Bananas was deleted." not in page.data
+
+
+def test_edit_json_response_supports_updates_without_navigation(client):
+    response = client.post(
+        "/items/1/edit",
+        data={"name": "Plantains", "store_id": "3", "quantity": "4"},
+        headers=JSON_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json == {"ok": True, "message": "Plantains was updated."}
+    page = client.get("/inventory")
+    assert b'data-name="Plantains" data-store-id="3"' in page.data
+    assert b"Plantains was updated." not in page.data
+
+
+def test_edit_json_response_reports_invalid_input_without_saving(client):
+    response = client.post(
+        "/items/1/edit",
+        data={"name": "   ", "store_id": "1", "quantity": "4"},
+        headers=JSON_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.json == {"ok": False, "message": "Enter an item name."}
+    page = client.get("/inventory")
+    assert b'data-name="Bananas"' in page.data
+    assert b"Enter an item name." not in page.data
+
+
+@pytest.mark.parametrize("action", ["edit", "delete"])
+def test_json_change_to_missing_item_is_not_found(client, action):
+    response = client.post(
+        f"/items/999/{action}",
+        data={"name": "Missing", "store_id": "1", "quantity": "1"},
+        headers=JSON_HEADERS,
+    )
+    assert response.status_code == 404

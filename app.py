@@ -182,11 +182,16 @@ def create_app(test_config=None) -> Flask:
                 or request.form.getlist("is_active")[-1] == "1",
             )
         except grocery.ItemValidationError as error:
+            if request.accept_mimetypes.best == "application/json":
+                return jsonify({"ok": False, "message": str(error)}), 400
             flash(str(error), "error")
         else:
             if item is None:
                 abort(404)
-            flash(f"{item['name']} was updated.", "success")
+            message = f"{item['name']} was updated."
+            if request.accept_mimetypes.best == "application/json":
+                return jsonify({"ok": True, "message": message})
+            flash(message, "success")
         return item_redirect()
 
     @app.post("/items/<int:item_id>/quantity")
@@ -215,7 +220,10 @@ def create_app(test_config=None) -> Flask:
         item = grocery.delete_item(item_id)
         if item is None:
             abort(404)
-        flash(f"{item['name']} was deleted.", "success")
+        message = f"{item['name']} was deleted."
+        if request.accept_mimetypes.best == "application/json":
+            return jsonify({"ok": True, "message": message})
+        flash(message, "success")
         return item_redirect()
 
     @app.get("/grocery-lists")

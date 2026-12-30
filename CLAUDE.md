@@ -46,6 +46,6 @@ Item forms post `return_to` (an endpoint name) and `return_query` so that `item_
 
 ### Front end
 
-- `POST /items` and `POST /items/<id>/quantity` return JSON when `Accept: application/json` is sent, and otherwise redirect. Keep both paths working.
-- After a change, `refreshInventory()` re-fetches the current page and replaces `.inventory-panel`; other tabs are told through `BroadcastChannel` and `localStorage`. Clearing a search similarly swaps `.alphabet`, `.table-wrap` and `.table-footer`. Because of this, handlers for row content must be delegated from `document`, and those class names are load-bearing.
+- `POST /items` and `POST /items/<id>/{edit,quantity,delete}` return JSON when `Accept: application/json` is sent, and otherwise flash and redirect. Keep both paths working, and do not `flash()` on the JSON path or the message appears on a later page.
+- After a change, `refreshInventory()` re-fetches the current page and replaces `.inventory-panel` (on the dashboard: `.stat-grid`, `.lookup-panel .table-wrap` and `.stores-panel`) while keeping the scroll position; other tabs are told through `BroadcastChannel` and `localStorage`. Clearing a search similarly swaps `.alphabet`, `.table-wrap` and `.table-footer`. Because of this, handlers for row content must be delegated from `document`, and those class names are load-bearing.
 - `autocomplete.js` is the generic widget; `inventory.js` attaches it to `[data-inventory-autocomplete]` elements and re-attaches it on the `pantrypilot:inventory-refreshed` event. `data-suggestions-url` scopes suggestions to a store or category.

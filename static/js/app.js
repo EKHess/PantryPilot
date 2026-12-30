@@ -37,19 +37,55 @@ const addItemForm = document.querySelector('[data-add-item-form]');
 const addItemNotification = document.querySelector('[data-add-item-notification]');
 const inventoryUpdates = 'BroadcastChannel' in window ? new BroadcastChannel('pantrypilot-inventory') : null;
 
-async function refreshInventory() {
-  const inventoryPanel = document.querySelector('.inventory-panel');
-  if (!inventoryPanel) return;
-  const response = await fetch(`${window.location.pathname}${window.location.search}`, {
-    headers: { 'X-Inventory-Refresh': '1' },
-  });
-  if (!response.ok) return;
-  const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-  const updatedPanel = page.querySelector('.inventory-panel');
-  if (updatedPanel) {
-    inventoryPanel.replaceWith(updatedPanel);
-    document.dispatchEvent(new CustomEvent('pantrypilot:inventory-refreshed'));
+// The dashboard has no inventory panel; its search box is left alone so typed text survives.
+const dashboardRegions = ['.stat-grid', '.lookup-panel .table-wrap', '.stores-panel'];
+
+function notifyInventoryChanged(change) {
+  inventoryUpdates?.postMessage(change);
+  try {
+    localStorage.setItem('pantrypilot-inventory-updated', String(Date.now()));
+  } catch (_storageError) {
+    // BroadcastChannel still keeps supported tabs synchronized.
   }
+}
+
+// Swap in fresh inventory markup without moving the page. Resolves to false if it could not load.
+async function refreshInventory() {
+  const selectors = document.querySelector('.inventory-panel') ? ['.inventory-panel'] : dashboardRegions;
+  if (!document.querySelector(selectors[0])) return true;
+  try {
+    const response = await fetch(`${window.location.pathname}${window.location.search}`, {
+      headers: { 'X-Inventory-Refresh': '1' },
+    });
+    if (!response.ok) return false;
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (!page.querySelector(selectors[0])) return false;
+
+    const { scrollX, scrollY } = window;
+    const tableScroll = document.querySelector('.table-wrap')?.scrollLeft || 0;
+    selectors.forEach((selector) => {
+      const current = document.querySelector(selector);
+      const updated = page.querySelector(selector);
+      if (current && updated) current.replaceWith(updated);
+    });
+    const table = document.querySelector('.table-wrap');
+    if (table) table.scrollLeft = tableScroll;
+    window.scrollTo(scrollX, scrollY);
+    document.dispatchEvent(new CustomEvent('pantrypilot:inventory-refreshed'));
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
+
+const toast = document.querySelector('[data-toast]');
+let toastTimer;
+
+function showToast(message) {
+  clearTimeout(toastTimer);
+  toast.hidden = false;
+  toast.textContent = message;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 5000);
 }
 
 inventoryUpdates?.addEventListener('message', refreshInventory);
@@ -80,12 +116,7 @@ document.addEventListener('submit', async (event) => {
     row.querySelector('[data-edit-item]').dataset.quantity = result.quantity;
     controls.querySelector('input[name="change"][value="-1"]')
       .closest('form').querySelector('button').disabled = result.quantity === 0;
-    inventoryUpdates?.postMessage('quantity-updated');
-    try {
-      localStorage.setItem('pantrypilot-inventory-updated', String(Date.now()));
-    } catch (_storageError) {
-      // BroadcastChannel still keeps supported tabs synchronized.
-    }
+    notifyInventoryChanged('quantity-updated');
   } catch (_error) {
     buttons.forEach((button) => { button.disabled = false; });
     window.alert('The quantity could not be updated. Please try again.');
@@ -118,12 +149,7 @@ addItemForm?.addEventListener('submit', async (event) => {
     if (response.ok) {
       addItemForm.querySelector('[name="name"]').value = '';
       refreshInventory();
-      inventoryUpdates?.postMessage('item-added');
-      try {
-        localStorage.setItem('pantrypilot-inventory-updated', String(Date.now()));
-      } catch (_storageError) {
-        // BroadcastChannel still keeps supported tabs synchronized.
-      }
+      notifyInventoryChanged('item-added');
     }
   } catch (_error) {
     addItemNotification.textContent = 'The item could not be added. Please try again.';
@@ -133,6 +159,81 @@ addItemForm?.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
     addItemForm.querySelector('[name="name"]').focus();
   }
+});
+
+function clearItemFormError(form) {
+  form.querySelector('[data-item-form-notification]').hidden = true;
+}
+
+// Save an edit or delete in place, so the list keeps its scroll position.
+async function submitItemForm(form, change, failureMessage, findFocusTarget) {
+  const submitButton = form.querySelector('[type="submit"]');
+  const action = form.action;
+  submitButton.disabled = true;
+  clearItemFormError(form);
+
+  try {
+    let message = failureMessage;
+    let saved = false;
+    try {
+      const response = await fetch(action, {
+        method: 'POST',
+        body: new FormData(form),
+        headers: { Accept: 'application/json' },
+      });
+      const result = await response.json();
+      saved = response.ok;
+      message = result.message;
+    } catch (_error) {
+      // A network failure or non-JSON error page keeps the generic message.
+    }
+    if (!saved) {
+      const notification = form.querySelector('[data-item-form-notification]');
+      notification.textContent = message;
+      notification.hidden = false;
+      return;
+    }
+
+    closeModal(form.closest('.modal'));
+    notifyInventoryChanged(change);
+    if (!await refreshInventory()) {
+      window.location.reload();
+      return;
+    }
+    showToast(message);
+    (findFocusTarget(action) || document.querySelector('[data-open-modal]'))
+      ?.focus({ preventScroll: true });
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+document.querySelector('[data-edit-item-form]')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitItemForm(
+    event.currentTarget,
+    'item-updated',
+    'The item could not be updated. Please try again.',
+    (action) => [...document.querySelectorAll('[data-edit-item]')]
+      .find((button) => new URL(button.dataset.action, window.location.href).href === action),
+  );
+});
+
+document.querySelector('[data-delete-item-form]')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const deleteButtons = () => [...document.querySelectorAll('[data-delete-item]')];
+  const position = deleteButtons().findIndex((button) => (
+    new URL(button.dataset.action, window.location.href).href === event.currentTarget.action
+  ));
+  submitItemForm(
+    event.currentTarget,
+    'item-deleted',
+    'The item could not be deleted. Please try again.',
+    () => {
+      const remaining = deleteButtons();
+      return remaining[Math.min(Math.max(position, 0), remaining.length - 1)];
+    },
+  );
 });
 
 document.querySelector('[data-done-adding]')?.addEventListener('click', () => {
@@ -191,6 +292,7 @@ document.addEventListener('click', (event) => {
   if (!button) return;
   const modal = document.querySelector('#edit-item-modal');
   const form = modal.querySelector('form');
+  clearItemFormError(form);
   form.action = button.dataset.action;
   form.querySelector('[name="name"]').value = button.dataset.name;
   form.querySelector('[name="store_id"]').value = button.dataset.storeId;
@@ -208,6 +310,7 @@ document.addEventListener('click', (event) => {
   if (!button) return;
   const modal = document.querySelector('#delete-item-modal');
   const form = modal.querySelector('form');
+  clearItemFormError(form);
   form.action = button.dataset.action;
   form.querySelector('[name="return_to"]').value = button.dataset.returnTo;
   form.querySelector('[name="return_query"]').value = button.dataset.returnQuery;
