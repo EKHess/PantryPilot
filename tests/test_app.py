@@ -1015,13 +1015,30 @@ def test_inventory_suggestions_rank_prefixes_before_substrings(client):
     assert names.index('Milk prefix') < names.index('Amilk substring')
 
 
-def test_inventory_suggestions_limit_results_and_exclude_inactive(client):
+def test_inventory_suggestions_limit_results(client):
     for index in range(12):
         client.post('/items', data={'name': f'Test suggestion {index:02}', 'store_id': '1', 'quantity': str(index)})
-    client.post('/items', data={'name': 'Test inactive', 'store_id': '2', 'quantity': '4', 'is_active': ['0']})
     suggestions = client.get('/api/inventory/suggestions?q=test').get_json()['suggestions']
     assert len(suggestions) == 10
-    assert all(item['name'] != 'Test inactive' for item in suggestions)
+
+
+@pytest.mark.parametrize('scope', ['', '&store_id=2', '&category_id=1'])
+def test_inventory_suggestions_include_and_mark_inactive_items(client, scope):
+    client.post('/items', data={'name': 'Test active', 'store_id': '2', 'quantity': '4'})
+    client.post('/items', data={'name': 'Test inactive', 'store_id': '2', 'quantity': '4', 'is_active': ['0']})
+    suggestions = client.get(f'/api/inventory/suggestions?q=test{scope}').get_json()['suggestions']
+    assert [(item['name'], item['is_active']) for item in suggestions] == [
+        ('Test active', 1),
+        ('Test inactive', 0),
+    ]
+
+
+@pytest.mark.parametrize('path', ['/', '/inventory', '/stores/2/items', '/categories/1/items'])
+def test_searching_for_an_inactive_item_shows_an_editable_row(client, path):
+    client.post('/items', data={'name': 'Test inactive', 'store_id': '2', 'quantity': '4', 'is_active': ['0']})
+    page = client.get(f'{path}?search=Test+inactive').data
+    assert b'<tr class="inactive-item">' in page
+    assert b'data-edit-item data-name="Test inactive"' in page
 
 
 def test_inventory_suggestions_treat_sql_wildcards_literally(client):

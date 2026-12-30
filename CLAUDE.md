@@ -34,7 +34,7 @@ Settings (`username`, `item_minimum`, `pdf_font_size`) and the one-time seed fla
 ### Domain rules
 
 - Status is computed, not stored: quantity 0 is Out, at or below the minimum is Low, otherwise In Stock. The minimum is the item's own `item_minimum`, or the global setting when that is NULL.
-- Grocery lists contain active Out items, plus Low items unless `include_low=0` is passed. Inactive items still appear in inventory tables but are excluded from lists and autocomplete suggestions.
+- Grocery lists contain active Out items, plus Low items unless `include_low=0` is passed. Inactive items are left out of these lists only; tables and autocomplete suggestions show them dimmed so they can be found and edited.
 - The inventory checklist (`/inventory/checklist/download`) lists every item, including inactive ones, by category then name with stores combined. The store is shown in brackets only when a name occurs more than once. It has no title or page header, to save paper.
 - The `misc` category always exists and cannot be renamed or deleted. Deleting a category moves its items to `misc`; deleting a store sets its items' `store_id` to NULL, shown as "Unassigned".
 - Item names are unique per store, case-insensitively. Only `create_item` checks this; there is no database constraint and `update_item` does not check.

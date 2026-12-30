@@ -82,7 +82,7 @@
       suggestions.forEach((suggestion, index) => {
         const row = document.createElement('div');
         row.id = `${list.id}-option-${index}`;
-        row.className = 'autocomplete-option';
+        row.className = `autocomplete-option${suggestion.is_active ? '' : ' inactive'}`;
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', 'false');
         const name = document.createElement('div');
@@ -90,7 +90,7 @@
         appendHighlightedName(name, String(suggestion.name), query);
         const meta = document.createElement('div');
         meta.className = 'autocomplete-meta';
-        meta.textContent = `${suggestion.store} · Qty: ${suggestion.quantity}`;
+        meta.textContent = `${suggestion.store} · Qty: ${suggestion.quantity}${suggestion.is_active ? '' : ' · Inactive'}`;
         row.append(name, meta);
         row.addEventListener('pointermove', () => setActive(index));
         row.addEventListener('mousedown', (event) => event.preventDefault());

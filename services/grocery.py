@@ -412,7 +412,7 @@ def inventory_suggestions(
     store_id: int | None = None,
     category_id: int | None = None,
 ) -> list[dict]:
-    """Return active inventory matches, with prefix matches ranked first."""
+    """Return matching items, active or not, with prefix matches ranked first."""
     clean_query = (query or "").strip()
     if len(clean_query) < 2:
         return []
@@ -434,11 +434,10 @@ def inventory_suggestions(
     scope_where = f" AND {' AND '.join(scope_clauses)}" if scope_clauses else ""
     rows = database.get_connection().execute(
         f"""SELECT i.id, i.name, COALESCE(s.name, 'Unassigned') AS store,
-                  i.quantity
+                  i.quantity, i.is_active
            FROM grocery_items AS i
            LEFT JOIN stores AS s ON s.id = i.store_id
-           WHERE i.is_active = 1
-             AND i.name LIKE ? ESCAPE '\\' COLLATE NOCASE
+           WHERE i.name LIKE ? ESCAPE '\\' COLLATE NOCASE
              {scope_where}
            ORDER BY CASE
                         WHEN i.name LIKE ? ESCAPE '\\' COLLATE NOCASE THEN 0
