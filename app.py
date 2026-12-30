@@ -226,9 +226,14 @@ def create_app(test_config=None) -> Flask:
         flash(message, "success")
         return item_redirect()
 
+    def include_low_items() -> bool:
+        """Low items are listed unless the settings form's hidden 0 arrives alone."""
+        values = request.args.getlist("include_low")
+        return not values or values[-1] == "1"
+
     @app.get("/grocery-lists")
     def grocery_lists():
-        include_low = request.args.get("include_low") == "1"
+        include_low = include_low_items()
         sort_first = (
             "category" if request.args.get("sort_first") == "category" else "store"
         )
@@ -253,7 +258,7 @@ def create_app(test_config=None) -> Flask:
     @app.get("/grocery-lists/download")
     def download_all_grocery_lists():
         lists = grocery.grocery_lists(
-            request.args.get("include_low") == "1",
+            include_low_items(),
             request.args.get("sort_first", "store"),
         )
         return pdf_download(
@@ -267,7 +272,7 @@ def create_app(test_config=None) -> Flask:
             abort(404)
         sort_first = request.args.get("sort_first", "store")
         lists = grocery.grocery_lists(
-            request.args.get("include_low") == "1", sort_first, store_id
+            include_low_items(), sort_first, store_id
         )
         if not lists:
             lists = [

@@ -638,7 +638,7 @@ def test_item_minimum_updates_inventory_statuses_and_lists(client):
 
     dashboard = client.get("/").data
     assert b"Low stock" in dashboard
-    grocery_lists = client.get("/grocery-lists").data
+    grocery_lists = client.get("/grocery-lists?include_low=0").data
     assert b"Minimum item" not in grocery_lists
     grocery_lists = client.get("/grocery-lists?include_low=1").data
     assert b"Minimum item" in grocery_lists
@@ -712,7 +712,7 @@ def test_custom_item_minimum_rejects_invalid_values(client, value, message):
     assert b"Invalid minimum" not in client.get("/inventory").data
 
 
-def test_grocery_lists_default_to_out_items_and_toggle_low_items(client):
+def test_grocery_lists_include_low_items_by_default_and_can_exclude_them(client):
     default_page = client.get("/grocery-lists")
     assert b"List settings" in default_page.data
     assert b"Sort first by" in default_page.data
@@ -720,16 +720,42 @@ def test_grocery_lists_default_to_out_items_and_toggle_low_items(client):
     assert b'<option value="category" >Category</option>' in default_page.data
     assert b"Milk" in default_page.data
     assert b"Dish soap" in default_page.data
-    assert b"Bananas" not in default_page.data
-    assert b'name="include_low" value="1"  onchange' in default_page.data
+    assert b"Bananas" in default_page.data
+    assert b'name="include_low" value="1" checked' in default_page.data
+    assert b"/grocery-lists/download?include_low=1" in default_page.data
     store_lists = default_page.data.split(b'<section class="lists-grid">', 1)[1]
     assert b'<input type="checkbox">' not in store_lists
 
-    with_low = client.get("/grocery-lists?include_low=1")
+    without_low = client.get("/grocery-lists?include_low=0")
+    assert b"Milk" in without_low.data
+    assert b"Bananas" not in without_low.data
+    assert b'name="include_low" value="1"  onchange' in without_low.data
+    assert b"/grocery-lists/download?include_low=0" in without_low.data
+    assert b"/grocery-lists/stores/4/download?include_low=0" in without_low.data
+
+    # The form sends its hidden 0 followed by the checked switch's 1.
+    with_low = client.get("/grocery-lists?include_low=0&include_low=1")
     assert b"Milk" in with_low.data
     assert b"Bananas" in with_low.data
     assert b'name="include_low" value="1" checked' in with_low.data
     assert b"/grocery-lists/download?include_low=1" in with_low.data
+
+
+@pytest.mark.parametrize("path", [
+    "/grocery-lists/download",
+    "/grocery-lists/stores/2/download",
+])
+def test_grocery_list_pdfs_include_low_items_unless_excluded(client, path):
+    client.post("/items", data={"name": "Low thing", "store_id": "2", "quantity": "1"})
+    client.post("/items", data={"name": "Out thing", "store_id": "2", "quantity": "0"})
+
+    default_pdf = client.get(path).data
+    assert b"(Low thing" in default_pdf
+    assert b"(Out thing" in default_pdf
+
+    without_low = client.get(f"{path}?include_low=0").data
+    assert b"(Low thing" not in without_low
+    assert b"(Out thing" in without_low
 
 
 def test_grocery_lists_and_pdfs_can_sort_category_then_store(client):

@@ -14,6 +14,7 @@ html{overflow-x:hidden}body{min-width:0}.main{width:auto}.sidebar-scrim{display:
 /* Portrait tablets and large phones use one comfortable content column. */
 @media (max-width:760px){
   .main{padding:22px 16px 40px}.page-header{gap:16px;margin-bottom:18px}.page-header p{line-height:1.45}
+  .grocery-options{order:-1}
   .dashboard-grid,.lists-grid{grid-template-columns:1fr}.stat-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.store-grid{grid-template-columns:1fr}.store-card{padding:18px}
   .settings-card{grid-template-columns:1fr;gap:20px;padding:20px}.transfer-card{max-width:none}
   .alphabet{flex-wrap:nowrap!important;justify-content:flex-start!important;overflow-x:auto;padding:2px 1px 9px;margin-bottom:22px!important;scrollbar-width:thin}.alphabet a{flex:0 0 34px}.alphabet a.active{flex-basis:42px}
